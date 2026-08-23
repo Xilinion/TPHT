@@ -73,8 +73,8 @@ byte 0 ........................................................ byte 63
   reader-compatible.
 
 Keys are quotiented with a one-round Feistel permutation over
-`block_bits + 8` bits: the low bits index the home block and the extra byte
-*is* the fingerprint, so neither has to be stored.  Only the remaining key
+`min(block_bits + 8, key_bits)` bits: the low bits index the home block and
+the bits above them *are* the fingerprint, so neither has to be stored.  Only the remaining key
 remainder and the value live in an entry, which is therefore
 `ceil((key_bits - block_bits - 8) / 8) + value_size` bytes.
 
@@ -102,23 +102,24 @@ its internal geometry grows.  All the dereference entries a write needs are
 reserved before the home block is touched, so a hard overflow leaves the block
 exactly as it was.
 
-Two structural ceilings exist that growth cannot absorb, and only they produce
+One structural ceiling exists that growth cannot absorb, and only it produces
 `TPHT_OVERFLOW`:
 
 - All duplicates of one key share one home block forever, so about 30 copies
   of a *single* key is the flattened variant's limit.  The chained variant has
   no such bound.
-- The 32-bit flattened types run out of key bits.  Quotienting spends the
-  key's own bits on the block index and the 8-bit fingerprint; at 2^24 blocks
-  a 32-bit key is fully consumed (24 + 8 = 32, the stored remainder is
-  already zero bytes), so growth cannot add blocks — the same bound the
-  paper's scheme implies.  2^24 blocks × 30 tuples would allow ~500M entries
-  if keys spread evenly, but they arrive Poisson: around 190M some block
-  exceeds what it and the dereference table can absorb, and since growth
-  cannot spread keys further the write honestly reports `TPHT_OVERFLOW`
-  instead of migrating the whole table for nothing.  Key sets past that scale
-  belong in the 64-bit types (a `uint32_t` key fits unchanged), which clamp
-  at 2^55 blocks and never bind in practice.
+- Distinct keys have no ceiling: when a 32-bit-key table grows past 2^24
+  blocks, the key has no room left for a full 8-bit fingerprint (block index
+  + fingerprint are the key's own bits, and the stored remainder is already
+  zero there), so the fingerprint shrinks instead of the block count
+  clamping.  An f-bit fingerprint zero-padded in its stored byte still
+  identifies keys exactly — a block can only ever receive the 2^f keys whose
+  quotient names it, and those have distinct fingerprints — so SIMD
+  screening is unchanged and even becomes exact.  Growth stops only at one
+  block per key-space element, where nothing but duplicates can overflow.
+  (64-bit keys keep full-byte fingerprints to 2^55 blocks — exabytes of home
+  array — so the shrinking regime is only reachable with 32-bit keys, past
+  roughly 120M entries.)
 
 **Sizing.**  The target number of keys per block is however many entries fit
 in a line before anything spills: 4 for 8-byte keys and values, which is the
@@ -150,8 +151,8 @@ resize:
 - **A resize that fails is abandoned, not committed.**  If the shadow cannot
   absorb an entry, the old table — which already holds every write — simply
   keeps serving, and the next attempt escalates its sizing.  Termination is
-  honest: repeated failure ends in `TPHT_NO_MEMORY` or, when geometry is
-  pinned, `TPHT_OVERFLOW`.
+  honest: repeated failure ends in `TPHT_NO_MEMORY` or, when only duplicates
+  can be overflowing, `TPHT_OVERFLOW`.
 
 ## Hashing
 
@@ -172,18 +173,42 @@ Both macros take a word and a seed and return `uint64_t`.
 
 ## SIMD and portability
 
-By default, `tpht.c` enables SIMD-aware fingerprint scanning for
-`flatten-tpht`:
+The one vectorized operation is the flattened fingerprint screen,
+`tpht_fp_match_mask`: compare up to 30 fingerprint bytes at the head of a
+block against the probe's fingerprint and return a bitmask of the equal
+positions, trimmed to the block's live count.  Every flattened lookup, insert,
+and remove starts there, which is why it is worth specializing.  Five
+implementations exist:
 
-- x86/x86_64: AVX2 is selected at runtime when the CPU supports it; otherwise
-  SSE2/scalar is used.
-- ARM with NEON: NEON is used when available at compile time.
-- Other CPUs: scalar fallback is used.
+- **AVX-512 (BW+VL, with BMI2):** one 256-bit compare straight into a mask
+  register (`vpcmpeqb`), trimmed with `bzhi` — no `movemask`, no count branch.
+  The best level, ranked above AVX2.
+- **AVX2:** one 256-bit compare plus `movemask`; a single instruction pair
+  covers every possible count.
+- **SSE2:** one 16-byte compare, and a second only when the block holds more
+  than 16 tuples.
+- **NEON:** the same two-halves shape with `vceqq_u8`.
+- **Scalar:** a plain byte loop; correct everywhere, used when nothing better
+  can be emitted.
 
-Scalar-only compilation: `-DTPHT_ENABLE_SIMD=0`.  For instruction-set testing,
-`TPHT_SIMD_MODE` accepts `TPHT_SIMD_AUTO` (default), `TPHT_SIMD_SCALAR`,
-`TPHT_SIMD_SSE2`, `TPHT_SIMD_AVX2`, or `TPHT_SIMD_NEON`.  Only run forced
-instruction-set binaries on machines that support that instruction set.
+Selection happens at two levels:
+
+- **Compile time.**  `TPHT_SIMD_MODE` defaults to `TPHT_SIMD_AUTO`, which
+  resolves to the best level the compiler flags allow (`-march=native` on a
+  modern x86 lands on AVX-512 or AVX2).  A forced mode the target cannot emit
+  degrades to the next level down rather than producing faulting instructions.
+- **Run time (AUTO only).**  When the binary was compiled *below* AVX2 (a
+  plain `-O2` x86 build is SSE2), blocks holding more than 16 tuples check a
+  cached `__builtin_cpu_supports` result and use AVX-512/AVX2 when the CPU has
+  it; small blocks take the SSE2 path directly, so the common case pays no
+  feature test.  Builds already compiled for AVX2 or better skip the runtime
+  test entirely.
+
+`-DTPHT_ENABLE_SIMD=0` forces the scalar matcher outright.  For
+instruction-set testing, `TPHT_SIMD_MODE` accepts `TPHT_SIMD_AUTO` (default),
+`TPHT_SIMD_SCALAR`, `TPHT_SIMD_SSE2`, `TPHT_SIMD_AVX2`, `TPHT_SIMD_AVX512`, or
+`TPHT_SIMD_NEON`; only run a forced binary on a machine that supports that
+instruction set.  The test runner exercises every level the host can execute.
 
 ## Tests
 

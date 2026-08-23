@@ -1610,9 +1610,19 @@ static int tpht_alloc_storage(tpht_table_t *t, size_t capacity) {
                 blocks <<= t->flat_growth;
             }
             cloud_bits = tpht_log2_pow2(blocks);
-            /* The fingerprint needs a whole quotiented byte of its own. */
-            if (cloud_bits + TPHT_FLAT_FP_BITS > t->key_bits) {
-                cloud_bits = (uint8_t)(t->key_bits - TPHT_FLAT_FP_BITS);
+            /*
+             * The fingerprint takes a whole quotiented byte when the key has
+             * one to spare.  When the block count grows past that - only
+             * reachable for 32-bit keys - the fingerprint shrinks instead of
+             * the block count clamping: the remainder is already zero there,
+             * so block index + fingerprint are exactly the key's own bits.
+             * An f-bit fingerprint, zero-padded in its stored byte, still
+             * identifies keys exactly, because a block can only ever receive
+             * the 2^f keys whose quotient names it and those have distinct
+             * fingerprints.  Block growth stops only at the key space itself.
+             */
+            if (cloud_bits > t->key_bits) {
+                cloud_bits = (uint8_t)t->key_bits;
                 blocks = (size_t)1u << cloud_bits;
             }
             /*
@@ -1624,7 +1634,9 @@ static int tpht_alloc_storage(tpht_table_t *t, size_t capacity) {
                 cloud_bits = (uint8_t)(63u - TPHT_FLAT_FP_BITS);
                 blocks = (size_t)1u << cloud_bits;
             }
-            quot_bits = (uint8_t)(cloud_bits + TPHT_FLAT_FP_BITS);
+            quot_bits = cloud_bits + TPHT_FLAT_FP_BITS > t->key_bits
+                            ? (uint8_t)t->key_bits
+                            : (uint8_t)(cloud_bits + TPHT_FLAT_FP_BITS);
             next = (uint8_t)(((t->key_bits - quot_bits + 7u) / 8u) + t->value_size);
             t->base_count = blocks;
             t->flat_cloud_bits = cloud_bits;
@@ -3058,14 +3070,14 @@ TPHT_HOT tpht_status_t tpht_flat_write(tpht_table_t *t, uint64_t key, uint64_t v
                      * When the key width already pins the block count (the
                      * geometry clamp: cloud bits + fingerprint bits = key
                      * bits), growing cannot add a single block - the resize
-                     * would migrate the whole table and change nothing.  The
-                     * per-block tuple ceiling is then structural, exactly as
-                     * the sequential rebuild's same-geometry check concludes,
-                     * and the honest answer is TPHT_OVERFLOW now, not after
+                     * would migrate the whole table and change nothing.  With
+                     * the fingerprint shrinking as blocks grow, that point is
+                     * one block per key-space element: cloud_bits at the key
+                     * width itself.  Only duplicates can overflow there, and
+                     * the honest answer is TPHT_OVERFLOW now, not after
                      * sixteen futile full-table migrations.
                      */
-                    if (TPHT_UNLIKELY((unsigned)gl->flat_cloud_bits + TPHT_FLAT_FP_BITS >=
-                                      t->key_bits))
+                    if (TPHT_UNLIKELY((unsigned)gl->flat_cloud_bits >= t->key_bits))
                         return TPHT_OVERFLOW;
                     if (TPHT_UNLIKELY(gl->flat_growth >= 16u || ++full_rounds > 64u))
                         return TPHT_OVERFLOW;

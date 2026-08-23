@@ -13,8 +13,10 @@ Two variants: `chained-tpht` (tiny-pointer chains, tuned for space) and
 `tpht.h` and `tpht.c` into your project — C11 and the standard library are the
 only requirements.
 
-> **Status:** well-tested pre-release, under active development; the API may
-> still move.
+> **Status:** tentative release.  Extensively tested, but young — the API may
+> still move.  If you hit a bug, please
+> [open an issue](https://github.com/Xilinion/TPHT/issues); reports are very
+> welcome.
 
 ## Quick start
 
@@ -78,32 +80,45 @@ flatten_conc_tpht64_t *t = flatten_conc_tpht64_create(1 << 20, &o);
   a structural ceiling (status-code details in
   [docs/INTERNALS.md](docs/INTERNALS.md)).
 - **`insert` appends duplicates**; `put`/`update` overwrite.  In the flattened
-  variant ~30 duplicates of one single key is a structural ceiling, and the
-  32-bit flattened types top out near 190M entries because quotienting
-  consumes all 32 key bits — use the 64-bit types beyond that.
+  variant ~30 duplicates of one single key is the one structural ceiling —
+  distinct keys never hit one, at any scale.
 - **Concurrent tables** are safe for any mix of operations from any number of
   threads and resize online: readers never block, writers lock one 64-byte
   block and pay at most a bounded slice of migration work.
 
+## Fixed or resizable?
+
+**Fixed** is for sizes you can provision: fastest on every axis — no size
+accounting on writes, and a right-sized table never rebuilds.  Its overflow
+absorb is an emergency mechanism, not a growth strategy: an under-provisioned
+fixed table keeps working, but rebuilds at unpredictable breaking points into
+the densest layout that fits, so lookups are measurably slower from then on.
+**Resizable** is for sizes you cannot predict: it grows at a load-factor
+threshold you control, keeps lookups near right-sized speed, and has O(1)
+`size()` — paid for during the growth phase and in memory headroom.
+
+**Who waits when the table grows:**
+
+- **Sequential:** the write that triggers a rebuild performs the whole rebuild
+  before returning — resizable puts that pause at your threshold, fixed at
+  the breaking point.
+- **Concurrent resizable:** nobody stalls — each write overlapping a resize
+  pays one bounded stride of migration and proceeds; readers are never
+  blocked.
+- **Concurrent fixed:** same stride machinery, but the triggering write —
+  whose key cannot fit until the larger geometry exists — waits for the
+  resize to finish.
+
 ## SIMD
 
-Fingerprint screening is the flattened variant's hot loop, and SIMD matters a
-lot there: with vectorized screening (picked automatically — AVX2, SSE2, or
-NEON, at runtime where possible) lookups run about **2× faster** than the
-scalar fallback.  Measured with the stock latency benchmark, 4M keys at load
-0.85, medians of alternating runs on a pinned core:
-
-| flatten op   | scalar | SIMD (AVX2) | speedup |
-|--------------|-------:|------------:|--------:|
-| lookup hit   | 57.9 ns |    25.4 ns | 2.3× |
-| lookup miss  | 42.9 ns |    21.7 ns | 2.0× |
-| remove       | 97.9 ns |    87.7 ns | 1.1× |
-| insert       | 25.6 ns |    25.7 ns | 1.0× |
-
-Nothing to configure: the default build does the right thing.  If your
-toolchain or target cannot use SIMD, `-DTPHT_ENABLE_SIMD=0` forces the scalar
-fallback — correct, just slower to look up.  Forced instruction-set builds for
-testing are described in [docs/INTERNALS.md](docs/INTERNALS.md).
+The flattened variant's fingerprint screening is vectorized — AVX-512, AVX2,
+SSE2, and NEON are supported, with the best level the build allows picked
+automatically and a portable scalar fallback everywhere else.  Nothing to
+configure: the default build does the right thing, and lookups benefit the
+most.  If your toolchain or target cannot use SIMD, `-DTPHT_ENABLE_SIMD=0`
+forces the scalar fallback — correct, just slower to look up.  What each level
+does and how one is selected is described in
+[docs/INTERNALS.md](docs/INTERNALS.md).
 
 ## Tests and benchmarks
 

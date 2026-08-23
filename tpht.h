@@ -147,13 +147,12 @@ typedef struct chained_conc_tpht64 chained_conc_tpht64_t;
 /*
  * The sequential flattened tables.  A hard overflow - a home block that cannot
  * address another tuple, or an exhausted dereference table - is absorbed by
- * rebuilding with more blocks.  Only an overflow that no growth can split
- * still reports TPHT_OVERFLOW: duplicates of one key share a home block whatever
- * the block count (see insert above), and a 32-bit-key table's block count is
- * pinned by the key width itself (blocks x fingerprints cannot outnumber the
- * keys), which caps a flatten_*32 table around the hundred-million-entry mark
- * however much it grows.  64-bit keys push that bound past any allocatable
- * table.  For concurrent use, see flatten_conc_tphtNN below.
+ * rebuilding with more blocks; when a 32-bit-key table grows past 2^24 blocks
+ * the fingerprint shrinks below its usual byte instead of the block count
+ * clamping, so growth continues to the key space itself.  Only an overflow
+ * that no growth can split still reports TPHT_OVERFLOW: duplicates of one key
+ * share a home block whatever the block count (see insert above).  For
+ * concurrent use, see flatten_conc_tphtNN below.
  */
 flatten_tpht32_t *flatten_tpht32_fixed_create(size_t capacity, uint8_t value_size);
 flatten_tpht32_t *flatten_tpht32_resizable_create(size_t capacity, uint8_t value_size);
