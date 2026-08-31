@@ -1,9 +1,10 @@
 /*
  * SPDX-FileCopyrightText: 2026 Xilin Tang and TPHT contributors
+ * SPDX-License-Identifier: BSD-2-Clause
  *
  * TPHT is an independent industrial C implementation inspired by the TinyPtr
- * hash-table designs. This file also embeds a compact XXH64 implementation;
- * see the local xxHash attribution comment and README.md for details.
+ * hash-table designs. This file also embeds a compact XXH3 implementation;
+ * see the local xxHash attribution comment and THIRD-PARTY-NOTICES.md.
  */
 
 /*
@@ -492,7 +493,8 @@ struct tpht_table {
 
 /*
  * splitmix64: a full avalanche on a counter, used to separate the hash streams
- * and to spread the entropy behind a generated seed.
+ * and to spread the entropy behind a generated seed.  Sebastiano Vigna's
+ * SplitMix64 finalizer, public domain.
  */
 static uint64_t tpht_splitmix64(uint64_t x) {
     x += UINT64_C(0x9e3779b97f4a7c15);
@@ -716,7 +718,8 @@ static void tpht_write_le(void *p, size_t n, uint64_t x) {
  *
  *   cc -DTPHT_HASH32(w,s)=my_hash32 -DTPHT_HASH64(w,s)=my_hash64 ...
  *
- * Algorithm: xxHash / XXH3 by Yann Collet, BSD 2-Clause licensed.
+ * Algorithm: xxHash / XXH3, Copyright (c) 2012-2021 Yann Collet, BSD 2-Clause
+ * licensed (same terms as TPHT; see LICENSE).
  * Project: https://github.com/Cyan4973/xxHash
  */
 #define TPHT_XXH3_SECRET_08 UINT64_C(0x1cad21f72c81017c) /* kSecret bytes 8..15  */

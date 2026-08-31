@@ -1,8 +1,10 @@
 /*
  * SPDX-FileCopyrightText: 2026 Xilin Tang and TPHT contributors
+ * SPDX-License-Identifier: BSD-2-Clause
  *
  * TPHT is an independent industrial C implementation inspired by the TinyPtr
- * hash-table designs. See README.md for third-party acknowledgements.
+ * hash-table designs. See LICENSE for terms and THIRD-PARTY-NOTICES.md for
+ * third-party acknowledgements.
  */
 
 #ifndef TPHT_H

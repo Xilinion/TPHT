@@ -145,3 +145,12 @@ concurrent resize, hashing, SIMD modes, test architecture — are in
   evaluation code base.
 - xxHash / XXH3 by Yann Collet: TPHT embeds a small dependency-free subset of
   XXH3 (BSD 2-Clause): https://github.com/Cyan4973/xxHash
+
+## License
+
+TPHT is released under the [BSD 2-Clause License](LICENSE): use it in anything,
+commercial or not, as long as the copyright notice and the disclaimer travel
+with the source or the binary's documentation.  The embedded XXH3 subset is
+under the same license, held by Yann Collet — that and the public-domain
+splitmix64 finalizer are the only third-party pieces, both recorded in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
