@@ -13,8 +13,7 @@ Two variants: `chained-tpht` (tiny-pointer chains, tuned for space) and
 `tpht.h` and `tpht.c` into your project — C11 and the standard library are the
 only requirements.
 
-> **Status:** tentative release.  Extensively tested, but young — the API may
-> still move.  If you hit a bug, please
+> If you hit a bug, please
 > [open an issue](https://github.com/Xilinion/TPHT/issues); reports are very
 > welcome.
 
